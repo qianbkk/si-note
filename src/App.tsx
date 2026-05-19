@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback, useRef } from 'react';
+import React, { useState, useEffect, useCallback, useRef, useMemo } from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import remarkMath from 'remark-math';
@@ -487,7 +487,7 @@ export default function App() {
         await loadAllData();
       }
     }, 300);
-  }, [selectedNote]);
+  }, [selectedNote?.id]);
 
   const undo = useCallback(() => {
     if (undoStack.length === 0 || !selectedNote) return;
@@ -497,7 +497,7 @@ export default function App() {
     setEditingContent(prev);
     window.electronAPI.notes.update({ id: selectedNote.id, content: prev });
     setSelectedNote({ ...selectedNote, content: prev });
-  }, [undoStack, selectedNote]);
+  }, [undoStack, selectedNote?.id, selectedNote?.content]);
 
   const redo = useCallback(() => {
     if (redoStack.length === 0 || !selectedNote) return;
@@ -507,7 +507,7 @@ export default function App() {
     setEditingContent(next);
     window.electronAPI.notes.update({ id: selectedNote.id, content: next });
     setSelectedNote({ ...selectedNote, content: next });
-  }, [redoStack, selectedNote]);
+  }, [redoStack, selectedNote?.id, selectedNote?.content]);
 
   const updateScratchpadNote = useCallback(async (updates: Partial<ScratchpadNote>) => {
     if (!selectedScratchpadNote) return;
@@ -516,7 +516,7 @@ export default function App() {
       setSelectedScratchpadNote(updated);
       await loadAllData();
     }
-  }, [selectedScratchpadNote]);
+  }, [selectedScratchpadNote?.id]);
 
   const deleteNote = async (id: string) => {
     await window.electronAPI.notes.delete(id);
@@ -772,7 +772,7 @@ ${selectedNote.content}
         await loadAllData();
       }
     }, 300);
-  }, [splitPaneNote]);
+  }, [splitPaneNote?.id]);
 
   // Open an existing note in split pane
   const openNoteInSplitPane = (note: Note) => {
@@ -801,7 +801,7 @@ ${selectedNote.content}
     setSplitPaneContent('');
   };
 
-  const filterNotes = (notes: Note[]) => {
+  const filterNotes = useCallback((notes: Note[]) => {
     let filtered = notes;
 
     // Filter by search query
@@ -826,9 +826,12 @@ ${selectedNote.content}
     }
 
     return filtered;
-  };
+  }, [searchQuery, searchDateFrom, searchDateTo, tagFilter]);
 
-  const filterTodos = (todos: Note[]) => {
+  // Memoize filtered notes count for performance
+  const filteredNotesCount = useMemo(() => filterNotes(notes).length, [notes, filterNotes]);
+
+  const filterTodos = useCallback((todos: Note[]) => {
     let filtered = filterNotes(todos);
     if (hideCompleted) {
       filtered = filtered.filter(t => !t.is_completed);
@@ -843,7 +846,10 @@ ${selectedNote.content}
       });
     }
     return filtered;
-  };
+  }, [filterNotes, hideCompleted, dueFilter]);
+
+  // Memoize filtered todos count
+  const filteredTodosCount = useMemo(() => filterTodos(todoNotes).length, [todoNotes, filterTodos]);
 
   const getRootTodos = (todos: Note[]) => todos.filter(t => !t.parent_id);
   const getSubTodos = (parentId: string, allTodos: Note[]) => allTodos.filter(t => t.parent_id === parentId);
@@ -891,11 +897,7 @@ ${selectedNote.content}
     return Array.from(cats);
   };
 
-  const sortOptions: { label: string; value: SortType }[] = [
-    { label: '创建时间', value: 'created_at' },
-    { label: '修改时间', value: 'updated_at' },
-    { label: '标题', value: 'title' },
-  ];
+  // sortOptions moved to useMemo below
 
   const insertTable = () => {
     let table = '\n| ';
@@ -912,11 +914,34 @@ ${selectedNote.content}
     setShowTableWizard(false);
   };
 
-  const getBacklinks = (noteId: string) => {
+  const highlightText = useCallback((text: string, query: string) => {
+    if (!query || !isSearchHighlight) return text.substring(0, 100);
+    const idx = text.toLowerCase().indexOf(query.toLowerCase());
+    if (idx === -1) return text.substring(0, 100);
+    const start = Math.max(0, idx - 20);
+    const end = Math.min(text.length, idx + query.length + 40);
+    return (start > 0 ? '...' : '') + text.substring(start, end) + (end < text.length ? '...' : '');
+  }, [isSearchHighlight]);
+
+  // Memoize getBacklinks
+  const getBacklinks = useCallback((noteId: string) => {
     const note = notes.find(n => n.id === noteId);
     if (!note) return [];
     return notes.filter(n => n.id !== noteId && n.content.includes(`[[${note.title}]]`));
-  };
+  }, [notes]);
+
+  // Memoize sort options to avoid recreation
+  const sortOptions: { label: string; value: SortType }[] = useMemo(() => [
+    { label: '创建时间', value: 'created_at' },
+    { label: '修改时间', value: 'updated_at' },
+    { label: '标题', value: 'title' },
+  ], []);
+
+  const sortOptions2: { label: string; value: SortType }[] = useMemo(() => [
+    { label: '创建时间', value: 'created_at' },
+    { label: '修改时间', value: 'updated_at' },
+    { label: '名称', value: 'title' },
+  ], []);
 
   const preprocessWikiLinks = (content: string) => {
     return content.replace(/\[\[([^\]]+)\]\]/g, (_, title) => {
@@ -932,12 +957,6 @@ ${selectedNote.content}
     const processed = preprocessWikiLinks(content);
     return processed;
   };
-
-  const sortOptions2: { label: string; value: SortType }[] = [
-    { label: '创建时间', value: 'created_at' },
-    { label: '修改时间', value: 'updated_at' },
-    { label: '名称', value: 'title' },
-  ];
 
   return (
     <div className="app-container">

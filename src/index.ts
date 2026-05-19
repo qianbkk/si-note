@@ -80,6 +80,11 @@ interface DataStore {
 let mainWindow: BrowserWindow | null = null;
 let dataStore: DataStore = { notes: [], scratchpad: { notes: [] }, categories: [], recycleBin: [], tags: [], shortcuts: {} };
 
+// Batch save queue for debouncing saves
+let batchSaveTimer: NodeJS.Timeout | null = null;
+let isDirty = false;
+const BATCH_SAVE_DELAY = 500; // 500ms debounce
+
 // Get user data path
 const userDataPath = app.getPath('userData');
 const dataPath = path.join(userDataPath, 'notes-data.json');
@@ -208,7 +213,7 @@ function loadData(): DataStore {
           priority: 'medium',
         };
         data.notes.push(welcomeNote);
-        saveData();
+        forceSaveData(); // Welcome note needs immediate save
         log.info('Welcome note created');
       }
 
@@ -226,6 +231,29 @@ function loadData(): DataStore {
     tags: [],
     shortcuts: {},
   };
+}
+
+// Batch save data with debouncing
+function batchSaveData() {
+  isDirty = true;
+  if (batchSaveTimer) {
+    clearTimeout(batchSaveTimer);
+  }
+  batchSaveTimer = setTimeout(() => {
+    saveData();
+    isDirty = false;
+    batchSaveTimer = null;
+  }, BATCH_SAVE_DELAY);
+}
+
+// Force immediate save (for critical operations)
+function forceSaveData() {
+  if (batchSaveTimer) {
+    clearTimeout(batchSaveTimer);
+    batchSaveTimer = null;
+  }
+  saveData();
+  isDirty = false;
 }
 
 // Save data to file
@@ -415,7 +443,7 @@ function setupIpcHandlers() {
       parent_id: note.parent_id,
     };
     dataStore.notes.push(newNote);
-    saveData();
+    batchSaveData(); // Debounced save
     return newNote;
   });
 
@@ -428,7 +456,7 @@ function setupIpcHandlers() {
       ...note,
       updated_at: now,
     };
-    saveData();
+    batchSaveData(); // Debounced save
     return dataStore.notes[index];
   });
 
@@ -438,7 +466,7 @@ function setupIpcHandlers() {
       // Move to recycle bin instead of deleting
       dataStore.notes[index].is_deleted = 1;
       dataStore.notes[index].deleted_at = Date.now();
-      saveData();
+      forceSaveData(); // Critical operation - immediate save
     }
     return true;
   });
@@ -448,7 +476,7 @@ function setupIpcHandlers() {
     if (!note) return null;
     note.is_pinned = note.is_pinned ? 0 : 1;
     note.updated_at = Date.now();
-    saveData();
+    batchSaveData(); // Debounced save
     return note;
   });
 
@@ -457,7 +485,7 @@ function setupIpcHandlers() {
     if (!note) return null;
     note.is_completed = note.is_completed ? 0 : 1;
     note.updated_at = Date.now();
-    saveData();
+    batchSaveData(); // Debounced save
     return note;
   });
 
@@ -468,7 +496,7 @@ function setupIpcHandlers() {
       note.deleted_at = undefined;
       dataStore.notes.push(note);
       dataStore.recycleBin = dataStore.recycleBin.filter(n => n.id !== id);
-      saveData();
+      forceSaveData(); // Critical operation - immediate save
       return note;
     }
     return null;
@@ -476,13 +504,13 @@ function setupIpcHandlers() {
 
   ipcMain.handle('notes:permanentDelete', (_event: any, id: string) => {
     dataStore.recycleBin = dataStore.recycleBin.filter(n => n.id !== id);
-    saveData();
+    forceSaveData(); // Critical operation - immediate save
     return true;
   });
 
   ipcMain.handle('notes:emptyRecycleBin', () => {
     dataStore.recycleBin = [];
-    saveData();
+    forceSaveData(); // Critical operation - immediate save
     return true;
   });
 
@@ -508,7 +536,7 @@ function setupIpcHandlers() {
       updated_at: now,
     };
     dataStore.scratchpad.notes.push(newNote);
-    saveData();
+    batchSaveData(); // Debounced save
     return newNote;
   });
 
@@ -520,7 +548,7 @@ function setupIpcHandlers() {
       ...note,
       updated_at: Date.now(),
     };
-    saveData();
+    batchSaveData(); // Debounced save
     return dataStore.scratchpad.notes[index];
   });
 
@@ -529,19 +557,19 @@ function setupIpcHandlers() {
     if (!note) return null;
     note.is_pinned = note.is_pinned ? 0 : 1;
     note.updated_at = Date.now();
-    saveData();
+    batchSaveData(); // Debounced save
     return note;
   });
 
   ipcMain.handle('scratchpad:delete', (_event: any, id: string) => {
     dataStore.scratchpad.notes = dataStore.scratchpad.notes.filter(n => n.id !== id);
-    saveData();
+    forceSaveData(); // Critical operation - immediate save
     return true;
   });
 
   ipcMain.handle('scratchpad:clear', () => {
     dataStore.scratchpad.notes = [];
-    saveData();
+    forceSaveData(); // Critical operation - immediate save
     return true;
   });
 
@@ -557,7 +585,7 @@ function setupIpcHandlers() {
       sort_order: maxOrder + 1,
     };
     dataStore.categories.push(newCategory);
-    saveData();
+    forceSaveData(); // Critical operation - immediate save
     return newCategory;
   });
 
@@ -571,7 +599,7 @@ function setupIpcHandlers() {
           note.category = '默认';
         }
       });
-      saveData();
+      forceSaveData(); // Critical operation - immediate save
     }
     return true;
   });
@@ -584,7 +612,7 @@ function setupIpcHandlers() {
   ipcMain.handle('tags:create', (_event: any, tag: { id: string; name: string; color: string }) => {
     const newTag: Tag = { ...tag };
     dataStore.tags.push(newTag);
-    saveData();
+    forceSaveData(); // Critical operation - immediate save
     return newTag;
   });
 
@@ -598,7 +626,7 @@ function setupIpcHandlers() {
           note.tags = note.tags.filter(tid => tid !== id);
         }
       });
-      saveData();
+      forceSaveData(); // Critical operation - immediate save
     }
     return true;
   });
@@ -639,7 +667,7 @@ function setupIpcHandlers() {
         saved.push(newNote);
       }
     }
-    saveData();
+    forceSaveData(); // Critical operation - immediate save
     return saved;
   });
 
